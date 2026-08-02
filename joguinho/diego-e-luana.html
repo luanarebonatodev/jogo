@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Diego até a Luana</title>
+<style>
+  :root {
+    --sky-top: #ffd6e8;
+    --sky-bottom: #ffe9c7;
+    --ground: #7a5230;
+    --grass: #6bbf59;
+    --panel: #fff6ea;
+    --ink: #4a3b2a;
+    --heart: #ff4d6d;
+    --accent: #ff8fab;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #2b1d13;
+    font-family: 'Trebuchet MS', 'Segoe UI', sans-serif;
+    color: var(--ink);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 18px;
+    width: 100%;
+    max-width: 520px;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(1.05rem, 4.5vw, 1.3rem);
+    color: var(--panel);
+    letter-spacing: 1px;
+    text-align: center;
+  }
+  h1 span { color: var(--heart); }
+  .hud {
+    display: flex;
+    justify-content: space-between;
+    width: min(92vw, 480px);
+    font-size: 0.85rem;
+    color: var(--panel);
+    letter-spacing: 1px;
+  }
+  .board {
+    position: relative;
+    width: min(92vw, 480px);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    border: 4px solid #fff2df;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 480 / 270;
+    touch-action: manipulation;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(43, 29, 19, 0.82);
+    color: var(--panel);
+    text-align: center;
+    padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay .big { font-size: 1.4rem; color: var(--accent); }
+  .overlay p { margin: 0; font-size: 0.85rem; opacity: 0.9; max-width: 340px; }
+  button {
+    background: var(--heart);
+    border: none;
+    color: white;
+    font-family: inherit;
+    font-weight: bold;
+    padding: 10px 24px;
+    font-size: 0.95rem;
+    letter-spacing: 1px;
+    cursor: pointer;
+    border-radius: 30px;
+    box-shadow: 0 4px 0 #c92c4d;
+  }
+  button:active { transform: translateY(2px); box-shadow: 0 2px 0 #c92c4d; }
+  .hint {
+    color: var(--panel);
+    font-size: 0.75rem;
+    opacity: 0.8;
+    text-align: center;
+  }
+  .touch {
+    display: none;
+  }
+  @media (max-width: 520px) {
+    .touch { display: flex; gap: 14px; margin-top: 4px; }
+    .touch button { width: 90px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Diego até a <span>Luana</span></h1>
+  <div class="hud">
+    <span>CORAÇÕES <b id="hearts">0</b></span>
+    <span>TENTATIVAS <b id="tries">0</b></span>
+  </div>
+  <div class="board">
+    <canvas id="game" width="480" height="270"></canvas>
+    <div class="overlay" id="overlay">
+      <p class="big" id="title">Diego quer chegar até a Luana</p>
+      <p id="sub">Pule as pedras e junte corações no caminho. Espaço ou seta pra cima pra pular.</p>
+      <button id="startBtn">COMEÇAR</button>
+    </div>
+  </div>
+  <p class="hint">Espaço / ↑ / toque na tela para pular</p>
+  <div class="touch">
+    <button id="jumpBtn">PULAR</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const groundY = H - 40;
+
+  const heartsEl = document.getElementById('hearts');
+  const triesEl = document.getElementById('tries');
+  const overlay = document.getElementById('overlay');
+  const title = document.getElementById('title');
+  const sub = document.getElementById('sub');
+  const startBtn = document.getElementById('startBtn');
+  const jumpBtn = document.getElementById('jumpBtn');
+
+  const LEVEL_LENGTH = 3200;
+  const finishX = LEVEL_LENGTH - 60;
+
+  let player, obstacles, hearts, camX, speed, running, tries, heartsCollected, win, delivering, deliverTimer;
+
+  tries = 0;
+
+  function initLevel() {
+    player = { x: 40, y: groundY - 30, w: 26, h: 30, vy: 0, onGround: true };
+    camX = 0;
+    speed = 2.4;
+    win = false;
+    delivering = false;
+    deliverTimer = 0;
+
+    obstacles = [];
+    let x = 340;
+    while (x < LEVEL_LENGTH - 200) {
+      obstacles.push({ x: x, w: 18 + Math.random()*8, h: 14 + Math.random()*8 });
+      x += 320 + Math.random() * 160;
+    }
+
+    hearts = [];
+    let hx = 200;
+    while (hx < LEVEL_LENGTH - 150) {
+      hearts.push({ x: hx, y: groundY - 70 - Math.random()*40, collected: false });
+      hx += 160 + Math.random() * 120;
+    }
+    heartsCollected = 0;
+    heartsEl.textContent = heartsCollected;
+  }
+
+  function jump() {
+    if (!running) return;
+    if (player.onGround) {
+      player.vy = -7.4;
+      player.onGround = false;
+    }
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      jump();
+    }
+  });
+  canvas.addEventListener('pointerdown', jump);
+  jumpBtn.addEventListener('click', jump);
+
+  function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  }
+
+  function update() {
+    if (!running) return;
+
+    player.vy += 0.42;
+    player.y += player.vy;
+    if (player.y + player.h >= groundY) {
+      player.y = groundY - player.h;
+      player.vy = 0;
+      player.onGround = true;
+    }
+
+    if (!delivering) {
+      camX += speed;
+
+      obstacles.forEach(o => {
+        const ox = o.x - camX;
+        if (rectsOverlap(player.x, player.y, player.w, player.h, ox, groundY - o.h, o.w, o.h)) {
+          fail();
+        }
+      });
+
+      hearts.forEach(h => {
+        if (h.collected) return;
+        const hx = h.x - camX;
+        if (rectsOverlap(player.x, player.y, player.w, player.h, hx - 10, h.y - 10, 20, 20)) {
+          h.collected = true;
+          heartsCollected++;
+          heartsEl.textContent = heartsCollected;
+        }
+      });
+
+      if (camX >= finishX - 90 && !win) {
+        win = true;
+        delivering = true;
+      }
+    } else {
+      const finishXcam = finishX - camX;
+      if (finishXcam > 46) {
+        camX += speed * 0.5;
+      } else {
+        deliverTimer++;
+        if (deliverTimer > 55) {
+          succeed();
+        }
+      }
+    }
+  }
+
+  function drawHeart(x, y, size, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    const s = size;
+    ctx.moveTo(0, s*0.3);
+    ctx.bezierCurveTo(0, 0, -s, 0, -s, s*0.35);
+    ctx.bezierCurveTo(-s, s*0.75, 0, s*0.9, 0, s*1.2);
+    ctx.bezierCurveTo(0, s*0.9, s, s*0.75, s, s*0.35);
+    ctx.bezierCurveTo(s, 0, 0, 0, 0, s*0.3);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawBouquet(x, y, scale) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.strokeStyle = '#4a7d3c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 10);
+    ctx.lineTo(0, -2);
+    ctx.stroke();
+    const petals = ['#ff8fab', '#ffd166', '#ff4d6d'];
+    const offsets = [[-5, -6], [5, -6], [0, -10]];
+    offsets.forEach((o, i) => {
+      ctx.fillStyle = petals[i % petals.length];
+      ctx.beginPath();
+      ctx.arc(o[0], o[1], 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.fillStyle = '#5a8f3f';
+    ctx.beginPath();
+    ctx.moveTo(-3, 4);
+    ctx.lineTo(-8, 2);
+    ctx.lineTo(-3, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPerson(x, y, w, h, shirt, skin, hairColor, faceRight) {
+    ctx.fillStyle = skin;
+    ctx.fillRect(x + w*0.2, y, w*0.6, h*0.35);
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(x + w*0.15, y - 2, w*0.7, h*0.18);
+    ctx.fillStyle = shirt;
+    ctx.fillRect(x, y + h*0.32, w, h*0.4);
+    ctx.fillStyle = '#3a2b1d';
+    ctx.fillRect(x + w*0.05, y + h*0.7, w*0.35, h*0.3);
+    ctx.fillRect(x + w*0.6, y + h*0.7, w*0.35, h*0.3);
+  }
+
+  function draw() {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#ffd6e8');
+    grad.addColorStop(1, '#ffe9c7');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    for (let i = 0; i < 4; i++) {
+      const cx = ((i * 260) - (camX * 0.2) % 1200);
+      ctx.beginPath();
+      ctx.ellipse(cx, 40 + (i%2)*20, 30, 14, 0, 0, Math.PI*2);
+      ctx.ellipse(cx+22, 45 + (i%2)*20, 22, 12, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#6bbf59';
+    ctx.fillRect(0, groundY, W, H - groundY);
+    ctx.fillStyle = '#7a5230';
+    ctx.fillRect(0, groundY + 14, W, H - groundY - 14);
+
+    obstacles.forEach(o => {
+      const ox = o.x - camX;
+      if (ox > -40 && ox < W + 40) {
+        ctx.fillStyle = '#8a8a8a';
+        ctx.beginPath();
+        ctx.moveTo(ox, groundY);
+        ctx.lineTo(ox + o.w*0.5, groundY - o.h);
+        ctx.lineTo(ox + o.w, groundY);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+
+    hearts.forEach(h => {
+      if (h.collected) return;
+      const hx = h.x - camX;
+      if (hx > -20 && hx < W + 20) {
+        drawHeart(hx, h.y, 10, '#ff4d6d');
+      }
+    });
+
+    const finishXcam = finishX - camX;
+    if (finishXcam > -60 && finishXcam < W + 60) {
+      drawPerson(finishXcam, groundY - 34, 24, 34, '#ff8fab', '#f2c9a0', '#5a3a22', false);
+      ctx.fillStyle = '#4a3b2a';
+      ctx.font = '10px Trebuchet MS';
+      ctx.textAlign = 'center';
+      ctx.fillText('Luana', finishXcam + 12, groundY - 40);
+    }
+
+    drawPerson(player.x, player.y, player.w, player.h, '#5b8def', '#f2c9a0', '#2e2013', true);
+    ctx.fillStyle = '#4a3b2a';
+    ctx.font = '10px Trebuchet MS';
+    ctx.textAlign = 'center';
+    ctx.fillText('Diego', player.x + 13, player.y - 6);
+
+    if (delivering) {
+      const finishXcam = finishX - camX;
+      const handedOver = finishXcam <= 46;
+      const bouquetX = handedOver ? finishXcam - 6 : player.x + player.w + 6;
+      const bouquetY = handedOver ? groundY - 26 : player.y + 8;
+      drawBouquet(bouquetX, bouquetY, 1.3);
+      if (handedOver) {
+        const pulse = 1 + Math.sin(deliverTimer * 0.25) * 0.15;
+        drawHeart(finishXcam + 12, groundY - 62, 7 * pulse, '#ff4d6d');
+      }
+    }
+  }
+
+  function loop() {
+    update();
+    draw();
+    if (running) requestAnimationFrame(loop);
+  }
+
+  function fail() {
+    running = false;
+    tries++;
+    triesEl.textContent = tries;
+    title.textContent = 'Diego tropeçou!';
+    sub.textContent = 'Faltou pouco. Corações coletados: ' + heartsCollected + '. Tenta de novo?';
+    startBtn.textContent = 'TENTAR DE NOVO';
+    overlay.classList.remove('hidden');
+  }
+
+  function succeed() {
+    running = false;
+    title.textContent = 'Diego deu um buquê pra Luana! 💐';
+    sub.textContent = 'Corações coletados: ' + heartsCollected + ' de ' + hearts.length;
+    startBtn.textContent = 'JOGAR DE NOVO';
+    overlay.classList.remove('hidden');
+  }
+
+  function start() {
+    initLevel();
+    running = true;
+    overlay.classList.add('hidden');
+    requestAnimationFrame(loop);
+  }
+
+  startBtn.addEventListener('click', start);
+
+  initLevel();
+  draw();
+})();
+</script>
+</body>
+</html>
